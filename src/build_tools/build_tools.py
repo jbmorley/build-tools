@@ -379,8 +379,7 @@ def command_github_releases(options):
         if "build_number" not in artifact:
             return artifact
         build = parse_build_number(artifact["build_number"])
-        artifact["date"] = build.date.replace(tzinfo=datetime.timezone.utc).isoformat()
-        artifact["time_zone"] = "UTC"
+        artifact.update(build.date_metadata())
         artifact["url"] = f"{base_url}/{artifact["name"]}"
         return artifact
 
@@ -417,8 +416,7 @@ def command_github_releases(options):
         if "build_number" in manifest["metadata"]:
             build = parse_build_number(manifest["metadata"]["build_number"])
             manifest["commit_url"] = f"https://github.com/{options.owner}/{options.repository}/commit/{manifest["metadata"]["git_sha"]}"
-            manifest["date"] = build.date.replace(tzinfo=datetime.timezone.utc).isoformat()
-            manifest["time_zone"] = "UTC"
+            manifest.update(build.date_metadata())
 
         return manifest
 
@@ -528,6 +526,9 @@ class Build:
     sha_short: str
     date: datetime
 
+    def date_metadata(self):
+        return {"date": self.date.replace(tzinfo=datetime.UTC).isoformat(), "time_zone": "UTC"}
+
 
 def parse_build_number(build_number):
     date_string, sha_string = build_number[:10], build_number[10:]
@@ -615,6 +616,40 @@ def command_install_provisioning_profile(options):
         shutil.copy(path, destination_path)
 
 
+def write_manifest(path, manifest):
+    def add_date(target, number):
+        if "date" in target or "time_zone" in target:
+            return
+        # Custom build numbers are allowed but need not encode a timestamp.
+        if not re.fullmatch(r"[0-9]{18}", str(number)):
+            return
+        try:
+            build = parse_build_number(str(number))
+        except ValueError:
+            return
+        target.update(build.date_metadata())
+
+    for artifact in manifest["artifacts"]:
+        add_date(artifact, artifact.get("build_number"))
+
+    if manifest["version"] == 1:
+        # A legacy manifest has no metadata of its own. Only infer a date
+        # while all artifacts belong to the same build.
+        numbers = {artifact.get("build_number") for artifact in manifest["artifacts"]}
+        if len(numbers) == 1:
+            add_date(manifest, numbers.pop())
+        elif manifest.get("time_zone") == "UTC" and "date" in manifest:
+            # Clear a formerly shared build date, leaving unrelated dates intact.
+            if any(a.get("date") == manifest["date"] for a in manifest["artifacts"]):
+                del manifest["date"], manifest["time_zone"]
+    else:
+        add_date(manifest, manifest.get("metadata", {}).get("build_number"))
+
+    with open(path, "w") as fh:
+        json.dump(manifest, fh, indent=4)
+        fh.write("\n")
+
+
 @fastcommand.command("init-manifest", help="create a new artifact manifest", arguments=[
 
     fastcommand.Argument("manifest", help="manifest to create or update"),
@@ -638,9 +673,7 @@ def command_init_manifest(options):
     if options.git_sha is not None:
         manifest["metadata"]["git_sha"] = options.git_sha
 
-    with open(manifest_path, "w") as fh:
-        json.dump(manifest, fh, indent=4)
-        fh.write("\n")
+    write_manifest(manifest_path, manifest)
 
 
 @fastcommand.command("add-artifact", help="add an artifact to the artifact manifest", arguments=[
@@ -722,10 +755,7 @@ def command_add_artifact(options):
             "supports": supports,
         })
 
-    # Write the updated manifest.
-    with open(manifest_path, "w") as fh:
-        json.dump(manifest, fh, indent=4)
-        fh.write("\n")
+    write_manifest(manifest_path, manifest)
 
 
 def main():
