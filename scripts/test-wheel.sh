@@ -35,3 +35,4 @@ trap 'rm -rf "$WORK_DIRECTORY"' EXIT
 python3 -m venv "$WORK_DIRECTORY/venv"
 "$WORK_DIRECTORY/venv/bin/pip" install "$WHEEL"
 "$WORK_DIRECTORY/venv/bin/build-tools" --help
+"$WORK_DIRECTORY/venv/bin/python" -m unittest discover -s tests

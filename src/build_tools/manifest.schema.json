@@ -1,0 +1,54 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "Artifact manifest",
+    "type": "object",
+    "required": ["version", "artifacts"],
+    "properties": {
+        "version": {"type": "integer", "enum": [1, 2]},
+        "metadata": {
+            "type": "object",
+            "required": ["version", "build_number"],
+            "properties": {
+                "version": {"type": "string"},
+                "build_number": {"type": "string"},
+                "git_sha": {"type": "string"}
+            }
+        },
+        "artifacts": {
+            "type": "array",
+            "items": {"$ref": "#/$defs/artifact"}
+        }
+    },
+    "if": {"properties": {"version": {"const": 2}}},
+    "then": {"required": ["metadata"]},
+    "$defs": {
+        "artifact": {
+            "type": "object",
+            "required": ["project", "version", "build_number", "sha256", "name", "path", "format", "git_sha", "supports"],
+            "properties": {
+                "project": {"type": "string"},
+                "version": {"type": "string"},
+                "build_number": {"type": "string"},
+                "sha256": {"type": "string", "maxLength": 64, "pattern": "^[0-9a-fA-F]{64}$"},
+                "name": {"type": "string"},
+                "path": {"type": "string"},
+                "format": {"type": "string"},
+                "git_sha": {"type": "string"},
+                "supports": {
+                    "type": "array",
+                    "items": {"$ref": "#/$defs/target"}
+                }
+            }
+        },
+        "target": {
+            "type": "object",
+            "required": ["os", "version", "codename", "architecture"],
+            "properties": {
+                "os": {"type": "string"},
+                "version": {"type": "string"},
+                "codename": {"type": "string"},
+                "architecture": {"type": "string"}
+            }
+        }
+    }
+}
