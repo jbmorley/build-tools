@@ -41,6 +41,7 @@ import tempfile
 import time
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import fastcommand
 import requests
@@ -312,6 +313,36 @@ def command_latest_github_release(options):
     print(releases[0]["browser_download_url"])
 
 
+@functools.cache
+def manifest_validator():
+    from jsonschema import Draft202012Validator
+
+    with Path(__file__).with_name("manifest.schema.json").open() as fh:
+        return Draft202012Validator(json.load(fh))
+
+
+def validate_manifest(manifest, source):
+    error = next(manifest_validator().iter_errors(manifest), None)
+    if error is not None:
+        raise SystemExit(f"Invalid manifest '{source}' at {error.json_path}: {error.message}")
+
+
+def parse_manifest(data, source):
+    try:
+        manifest = json.loads(data)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise SystemExit(f"Invalid manifest '{source}': {error}") from None
+    validate_manifest(manifest, source)
+    return manifest
+
+
+def write_manifest(path, manifest):
+    validate_manifest(manifest, path)
+    with open(path, "w") as fh:
+        json.dump(manifest, fh, indent=4)
+        fh.write("\n")
+
+
 @fastcommand.command("github-releases",
                      help="download the releases from GitHub (respects `GITHUB_TOKEN` environment variable",
                      arguments=[
@@ -416,7 +447,8 @@ def command_github_releases(options):
         # Expand the build number metadata if we have one.
         if "build_number" in manifest["metadata"]:
             build = parse_build_number(manifest["metadata"]["build_number"])
-            manifest["commit_url"] = f"https://github.com/{options.owner}/{options.repository}/commit/{manifest["metadata"]["git_sha"]}"
+            if "git_sha" in manifest["metadata"]:
+                manifest["commit_url"] = f"https://github.com/{options.owner}/{options.repository}/commit/{manifest["metadata"]["git_sha"]}"
             manifest["date"] = build.date.replace(tzinfo=datetime.timezone.utc).isoformat()
             manifest["time_zone"] = "UTC"
 
@@ -469,7 +501,8 @@ def command_github_releases(options):
         manifest_assets = [asset for asset in [asset for asset in release["assets"] if asset["name"] == "manifest.json"] if asset is not None]
         if manifest_assets:
             # Use the manifest if it exists.
-            manifest = github_get(manifest_assets[0]["browser_download_url"]).json()
+            url = manifest_assets[0]["browser_download_url"]
+            manifest = parse_manifest(github_get(url).content, url)
         else:
             # Synthesizing a manifest from the listed releases.
 
@@ -638,9 +671,7 @@ def command_init_manifest(options):
     if options.git_sha is not None:
         manifest["metadata"]["git_sha"] = options.git_sha
 
-    with open(manifest_path, "w") as fh:
-        json.dump(manifest, fh, indent=4)
-        fh.write("\n")
+    write_manifest(manifest_path, manifest)
 
 
 @fastcommand.command("add-artifact", help="add an artifact to the artifact manifest", arguments=[
@@ -671,11 +702,7 @@ def command_add_artifact(options):
         "artifacts": [],
     }
     if os.path.exists(manifest_path):
-        with open(manifest_path, "r") as fh:
-            manifest = json.load(fh)
-
-    if "version" not in manifest or manifest["version"] not in set([1, 2]):
-        exit("Unsupported manifest version.")
+        manifest = parse_manifest(Path(manifest_path).read_bytes(), manifest_path)
 
     name = options.name if options.name else os.path.basename(options.path)
 
@@ -722,10 +749,7 @@ def command_add_artifact(options):
             "supports": supports,
         })
 
-    # Write the updated manifest.
-    with open(manifest_path, "w") as fh:
-        json.dump(manifest, fh, indent=4)
-        fh.write("\n")
+    write_manifest(manifest_path, manifest)
 
 
 def main():

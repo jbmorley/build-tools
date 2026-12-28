@@ -13,9 +13,13 @@ authors = [
 ]
 dependencies = [
   "fastcommand>=0.2.0",
+  "jsonschema>=4.18",
   "requests",
 ]
 dynamic = ["version"]
 
 [project.scripts]
 build-tools = "build_tools.build_tools:main"
+
+[tool.setuptools.package-data]
+build_tools = ["manifest.schema.json"]
